@@ -20,4 +20,8 @@ public class Calculator {
         }
         return a / b;
     }
+    // Personal score formula for registration suffix 178
+    public int score(int x) {
+        return 9 * x + 9;
+    }
 }
