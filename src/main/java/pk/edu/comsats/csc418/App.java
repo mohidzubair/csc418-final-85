@@ -42,8 +42,7 @@ public class App {
         server.createContext("/subtract", ex -> calc(ex, "subtract"));
         server.createContext("/multiply", ex -> calc(ex, "multiply"));
         server.createContext("/divide", ex -> calc(ex, "divide"));
-
-        server.createContext("/score", App::scoreEndpoint);
+       server.createContext("/score", App::scoreEndpoint);
 
         server.createContext("/metrics", App::metrics);
 
@@ -52,8 +51,8 @@ public class App {
         System.out.println("ShopCalc running on port 8080");
     }
 
-    // Handles the personalised score endpoint
-    private static void scoreEndpoint(HttpExchange ex) throws IOException {
+    // Handles the personalised score endpoint   
+ private static void scoreEndpoint(HttpExchange ex) throws IOException {
 
         Map<String, String> q = query(
                 ex.getRequestURI().getRawQuery()
@@ -103,6 +102,8 @@ public class App {
             send(ex, path, 400, "Error: " + e.getMessage() + "\n");
         }
     }
+
+
 
     // Prometheus metrics endpoint
     private static void metrics(HttpExchange ex) throws IOException {
