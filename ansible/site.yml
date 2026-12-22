@@ -1,0 +1,216 @@
+---
+- name: Install and configure monitoring
+  hosts: localhost
+  connection: local
+  become: yes
+
+  vars_files:
+    - vars.yml
+
+  vars:
+    architecture: "{{ 'arm64' if ansible_architecture == 'aarch64' else 'amd64' }}"
+
+    prometheus_archive: "prometheus-{{ prometheus_version }}.linux-{{ architecture }}"
+
+    node_archive: "node_exporter-{{ node_exporter_version }}.linux-{{ architecture }}"
+
+  tasks:
+
+    - name: Install required packages
+      dnf:
+        name:
+          - tar
+          - gzip
+          - curl-minimal
+        state: present
+
+    - name: Create Prometheus user
+      user:
+        name: "{{ prometheus_user }}"
+        system: yes
+        shell: /sbin/nologin
+        create_home: no
+
+    - name: Create Node Exporter user
+      user:
+        name: "{{ node_exporter_user }}"
+        system: yes
+        shell: /sbin/nologin
+        create_home: no
+
+    - name: Create Prometheus directories
+      file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ prometheus_user }}"
+        group: "{{ prometheus_user }}"
+        mode: "0755"
+      loop:
+        - /etc/prometheus
+        - /var/lib/prometheus
+
+    - name: Create Node Exporter directory
+      file:
+        path: /usr/local/bin
+        state: directory
+
+    - name: Download Prometheus
+      get_url:
+        url: "https://github.com/prometheus/prometheus/releases/download/v{{ prometheus_version }}/{{ prometheus_archive }}.tar.gz"
+        dest: "/tmp/{{ prometheus_archive }}.tar.gz"
+        mode: "0644"
+
+    - name: Extract Prometheus
+      unarchive:
+        src: "/tmp/{{ prometheus_archive }}.tar.gz"
+        dest: /tmp
+        remote_src: yes
+        creates: "/tmp/{{ prometheus_archive }}"
+
+    - name: Install Prometheus binary
+      copy:
+        src: "/tmp/{{ prometheus_archive }}/prometheus"
+        dest: /usr/local/bin/prometheus
+        remote_src: yes
+        owner: root
+        group: root
+        mode: "0755"
+      notify: Restart Prometheus
+
+    - name: Install promtool binary
+      copy:
+        src: "/tmp/{{ prometheus_archive }}/promtool"
+        dest: /usr/local/bin/promtool
+        remote_src: yes
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Download Node Exporter
+      get_url:
+        url: "https://github.com/prometheus/node_exporter/releases/download/v{{ node_exporter_version }}/{{ node_archive }}.tar.gz"
+        dest: "/tmp/{{ node_archive }}.tar.gz"
+        mode: "0644"
+
+    - name: Extract Node Exporter
+      unarchive:
+        src: "/tmp/{{ node_archive }}.tar.gz"
+        dest: /tmp
+        remote_src: yes
+        creates: "/tmp/{{ node_archive }}"
+
+    - name: Install Node Exporter binary
+      copy:
+        src: "/tmp/{{ node_archive }}/node_exporter"
+        dest: /usr/local/bin/node_exporter
+        remote_src: yes
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Create Node Exporter systemd service
+      copy:
+        dest: /etc/systemd/system/node_exporter.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Prometheus Node Exporter
+          After=network.target
+
+          [Service]
+          User={{ node_exporter_user }}
+          Group={{ node_exporter_user }}
+          Type=simple
+          ExecStart=/usr/local/bin/node_exporter
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: Restart Node Exporter
+
+    - name: Create Prometheus systemd service
+      copy:
+        dest: /etc/systemd/system/prometheus.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Prometheus Monitoring
+          After=network.target
+
+          [Service]
+          User={{ prometheus_user }}
+          Group={{ prometheus_user }}
+          Type=simple
+          ExecStart=/usr/local/bin/prometheus --config.file=/etc/prometheus/prometheus.yml --storage.tsdb.path=/var/lib/prometheus --web.listen-address=0.0.0.0:{{ prometheus_port }}
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: Restart Prometheus
+
+    - name: Generate temporary alert rules
+      template:
+        src: templates/alert_rules.yml.j2
+        dest: /tmp/alert_rules.yml
+        mode: "0644"
+
+    - name: Validate alert rules
+      command: /usr/local/bin/promtool check rules /tmp/alert_rules.yml
+      changed_when: false
+
+    - name: Install validated alert rules
+      copy:
+        src: /tmp/alert_rules.yml
+        dest: /etc/prometheus/alert_rules.yml
+        remote_src: yes
+        owner: "{{ prometheus_user }}"
+        group: "{{ prometheus_user }}"
+        mode: "0644"
+      notify: Restart Prometheus
+
+    - name: Generate temporary Prometheus configuration
+      template:
+        src: templates/prometheus.yml.j2
+        dest: /tmp/prometheus.yml
+        mode: "0644"
+
+    - name: Validate Prometheus configuration
+      command: /usr/local/bin/promtool check config /tmp/prometheus.yml
+      changed_when: false
+
+    - name: Install validated Prometheus configuration
+      copy:
+        src: /tmp/prometheus.yml
+        dest: /etc/prometheus/prometheus.yml
+        remote_src: yes
+        owner: "{{ prometheus_user }}"
+        group: "{{ prometheus_user }}"
+        mode: "0644"
+      notify: Restart Prometheus
+
+    - name: Enable and start Node Exporter
+      systemd:
+        name: node_exporter
+        enabled: yes
+        state: started
+        daemon_reload: yes
+
+    - name: Enable and start Prometheus
+      systemd:
+        name: prometheus
+        enabled: yes
+        state: started
+        daemon_reload: yes
+
+  handlers:
+
+    - name: Restart Prometheus
+      systemd:
+        name: prometheus
+        state: restarted
+        daemon_reload: yes
+
+    - name: Restart Node Exporter
+      systemd:
+        name: node_exporter
+        state: restarted
+        daemon_reload: yes
